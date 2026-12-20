@@ -94,3 +94,50 @@ jobs:
         with:
           name: TransitionFX-all-platforms_${{ steps.version.outputs.tag }}
           path: all
+
+  # A tag v<version> (kVersion in src/Version.h, the same as the version in plugin.cfg) makes a
+  # draft GitHub release with the folder for all platforms, which is published by hand. Only when
+  # every platform was built.
+  release:
+    name: draft release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the tag against the version
+        run: |
+          version=$(sed -n 's/.*kVersion = "\([0-9.]*\)".*/\1/p' src/Version.h)
+          cfg_version=$(sed -n 's/^version = "\([0-9.]*\)"/\1/p' plugin.cfg)
+          if [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
+            echo "::error::The tag ${GITHUB_REF_NAME} is not the version v${version} of src/Version.h."
+            exit 1
+          fi
+          if [ "${cfg_version}" != "${version}" ]; then
+            echo "::error::plugin.cfg has the version ${cfg_version}, src/Version.h ${version}."
+            exit 1
+          fi
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: TransitionFX-*
+          path: all
+          merge-multiple: true
+
+      # The zip holds the folder TransitionFX, as it goes into the editor's plugin folder.
+      - name: Pack the folder
+        run: |
+          cp LICENSE all/TransitionFX/
+          (cd all && zip -r "../TransitionFX-${GITHUB_REF_NAME}.zip" TransitionFX)
+          unzip -l "TransitionFX-${GITHUB_REF_NAME}.zip"
+
+      - name: Create the draft release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: TransitionFX ${{ github.ref_name }}
+          draft: true
+          fail_on_unmatched_files: true
+          files: TransitionFX-${{ github.ref_name }}.zip
